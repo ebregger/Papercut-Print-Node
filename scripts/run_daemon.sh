@@ -5,6 +5,8 @@ source .venv/bin/activate
 export PATH="/data/data/com.termux/files/usr/bin:$PATH"
 PYTHON="$PWD/.venv/bin/python"
 termux-wake-lock
+# Only ippeveprinter should set the per-job value in the command environment.
+unset IPP_SIDES
 
 readarray -t printer_config < <(python - <<'PY'
 import json
@@ -25,11 +27,12 @@ printer_name="${printer_config[2]}"
 mkdir -p logs/ippeve-spool
 "$PYTHON" src/daemon.py -c config/users.json --no-mdns --no-wsd -v "$@" &
 daemon_pid=$!
-/data/data/com.termux/files/usr/bin/ippeveprinter -r off -s 10,10 -f application/pdf -F application/pdf \
-  -c /data/data/com.termux/files/usr/bin/cat \
-  -D "socket://127.0.0.1:${backend_port}" \
+MTU_PRINT_BACKEND_PORT="$backend_port" \
+  /data/data/com.termux/files/usr/bin/ippeveprinter -2 -r off -s 10,10 -f application/pdf -F application/pdf \
+  -c "$PWD/scripts/relay_ipp_job.sh" \
+  -D file:///dev/null \
   -d "$PWD/logs/ippeve-spool" -p "$frontend_port" \
-  "Papercut - Edison" &
+  "$printer_name" &
 frontend_pid=$!
 "$PYTHON" src/advertise_ipp_frontend.py \
   --name "$printer_name" --port "$frontend_port" \

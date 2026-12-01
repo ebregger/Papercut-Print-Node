@@ -19,7 +19,7 @@ Windows 10/11 automatically discovers the printer over mDNS/DNS-SD (`_ipp._tcp.l
   ├── DNS-SD Beacon (src/advertise_ipp_frontend.py on wlan0:5353)
   ├── CUPS ippeveprinter Front-End (Port 8632 /ipp/print)
   │       │
-  │       ▼ (Local socket relay: 127.0.0.1:8631)
+  │       ▼ (Loopback IPP Print-Job with PDF and sides, port 8631)
   └── Python PaperCut Daemon (src/daemon.py)
           │
           │  HTTPS / IPP over MTU VPN (tun0)
@@ -89,9 +89,9 @@ bash scripts/init_credentials.sh
      },
      "users": [
        {
-         "id": "edison",
+         "id": "local-user",
          "credential_id": "default",
-         "display_name": "Papercut - Edison",
+         "display_name": "PaperCut Print Node",
          "queues": { "bw": "husky-bw", "color": "husky-color" }
        }
      ]
@@ -113,14 +113,14 @@ bash scripts/run_daemon.sh
 ### Automatic Discovery (Recommended)
 1. Open Windows **Settings > Bluetooth & devices > Printers & scanners**.
 2. Click **Add device**.
-3. Windows will discover `Papercut - Edison` via mDNS and automatically configure it with the **Microsoft IPP Class Driver**.
+3. Windows will discover the printer by its configured display name via mDNS and automatically configure it with the **Microsoft IPP Class Driver**.
 4. Print a test page from Windows to verify end-to-end delivery through PaperCut.
 
 ### Manual Setup (Fallback)
 If local Wi-Fi client isolation blocks mDNS discovery:
 - Run the included PowerShell helper from Windows:
   ```powershell
-  powershell -ExecutionPolicy Bypass -File scripts/add_windows_ipp_printer.ps1 -PixelIp <pixel-wifi-ip> -Port 8632 -PrinterName "Papercut - Edison"
+  powershell -ExecutionPolicy Bypass -File scripts/add_windows_ipp_printer.ps1 -PixelIp <pixel-wifi-ip> -Port 8632 -PrinterName "PaperCut Print Node"
   ```
 - Or navigate to **Add manually > Add a printer using an IP address or hostname**, choose **IPP Device**, and enter:
   `ipp://<pixel-wifi-ip>:8632/ipp/print`
@@ -139,21 +139,20 @@ If local Wi-Fi client isolation blocks mDNS discovery:
 | `src/ipp_util.py` | IPP attribute parsing, normalization, and sides extraction |
 | `android/multicast-helper/` | Native Android foreground service holding `WifiManager.MulticastLock` |
 | `scripts/run_daemon.sh` | Orchestration script launching backend, `ippeveprinter`, and mDNS beacon |
+| `scripts/relay_ipp_job.sh`, `src/relay_ipp_job.py` | CUPS print command that relays the PDF and job-level sides over local IPP |
 | `scripts/install_termux.sh` | Complete Termux environment bootstrap script |
 | `scripts/add_windows_ipp_printer.ps1`| PowerShell automation script for manual Windows printer mapping |
 
 ---
 
-## Roadmap & Next Steps
+## Job Routing and Duplex
 
-1. **Color Detection & Smart Queue Routing**
-   - Integrate `src/color_detect.py` into the live job processing pipeline to inspect Ghostscript ink coverage (`inkcov`) per page.
-   - Automatically route color documents to `husky-color` and black-and-white documents to `husky-bw` without requiring separate printer endpoints.
+- The daemon uses Ghostscript ink coverage to route each PDF to the configured color or monochrome queue.
+- The daemon gives each configured user a dedicated port starting at `base_port`. It accepts IPP or raw PDF on each port and uses that user's credentials when forwarding to Mobility Print. The Windows CUPS front end started by `run_daemon.sh` connects to the first user's port and advertises that user's display name.
+- The CUPS front end advertises duplex and invokes the print command with the spooled PDF and the job's `IPP_SIDES` environment variable. The relay sends a loopback IPP Print-Job with the PDF and any explicit `one-sided`, `two-sided-long-edge`, or `two-sided-short-edge` choice. A raw socket carries only the PDF. When the job omits `sides`, the daemon uses the user's `default_sides`, then the shared setting, then `one-sided`.
 
-2. **Two-Sided (Duplex) Printing Support**
-   - Pass through IPP sides attributes (`one-sided`, `two-sided-long-edge`, `two-sided-short-edge`) into the outbound Mobility Print IPP request payload.
-   - Verify duplex alignment on physical MTU campus hardware.
+## Verification
 
-3. **Better Naming & Multi-User Identity**
-   - Refine printer naming conventions and dynamic display names across mDNS records to distinguish between distinct users and multi-user configurations cleanly.
-   - Support multiple independent user queues running on dedicated ports with per-user authentication profiles.
+Run `python -m unittest -v test_frontend_duplex` to check the relay against a loopback Mobility Print fake. The suite also submits IPP jobs to a local CUPS front end when `ippeveprinter` and Ghostscript's `gs` are available. CUPS builds that use Avahi may require a running Avahi service even with advertisements disabled.
+
+Physical acceptance still requires checking discovery and duplex selection from the Windows Microsoft IPP Class Driver against the Termux phone, then checking simplex and both duplex binding edges on a campus printer.
