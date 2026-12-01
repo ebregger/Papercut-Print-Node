@@ -52,6 +52,7 @@ class IppAdvertiser:
         "ty": name,
         "product": "(PaperCut Print Node)",
         "pdl": "application/pdf",
+        "Duplex": "T",
         "UUID": printer_uuid or str(uuid.uuid5(uuid.NAMESPACE_DNS, f"mtu-print-node:{user_id}")),
       },
     )
